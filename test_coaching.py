@@ -1,0 +1,313 @@
+"""Tests for coaching.detect_off_track.
+
+Every scenario is built through the real engine: generate_plan, set a
+status, replan(before, today=logged.day), the same way cli.py logs a
+session. Most scenarios log one session at a time, in date order, as the
+CLI does. The three "rule order" tests log several sessions before a
+single replan (as the engine tests do). That is the only way to reach some
+combinations, e.g. a DONE log that still adds weeks.
+
+Plan used throughout (make_plan): Mon/Wed/Fri from Mon 5 Oct 2026.
+  week 1: 10/5, 10/7, 10/9   week 2: 10/12, 10/14, 10/16   week 3: 10/19, ...
+"""
+
+import copy
+import json
+from datetime import date
+
+from ics import Calendar
+
+from coaching import NextSession, OffTrackReport, Tier, detect_off_track
+from plan_model import Status, plan_to_ics, replan
+from test_plan_model import make_plan
+
+D, M = Status.DONE, Status.MISSED
+
+
+def log_next(plan, status):
+    """Log the earliest PLANNED session the way cli.py does.
+
+    Returns (before, after, logged): `before` is `plan` with the status set,
+    `after` is replan(before, today=logged.day).
+    """
+    logged = min((s for s in plan.sessions if s.status == Status.PLANNED),
+                 key=lambda s: s.day)
+    logged.status = status
+    return plan, replan(plan, today=logged.day), logged
+
+
+def log(plan, index, status):
+    """log_next plus detect_off_track; returns (after, report). `index` is the
+    position in the upcoming list (cli.py's session number minus one). cli.py
+    only accepts the earliest session, so only 0 is allowed."""
+    assert index == 0, "cli.py only logs the earliest planned session"
+    before, after, logged = log_next(plan, status)
+    return after, detect_off_track(before, after, logged)
+
+
+def log_sequence(statuses, plan=None):
+    """Log several sessions one at a time; return the last (before, after,
+    logged) plus the report for every step."""
+    plan = plan or make_plan()
+    reports = []
+    for status in statuses:
+        before, after, logged = log_next(plan, status)
+        reports.append(detect_off_track(before, after, logged))
+        plan = after
+    return before, after, logged, reports
+
+
+def log_batch(statuses_by_week, logged_week, logged_index):
+    """Set several statuses on a fresh plan, then replan once with today =
+    the logged session's date. statuses_by_week maps plan week -> string of
+    'D'/'M' for that week's sessions in date order."""
+    plan = make_plan()
+    for week, codes in statuses_by_week.items():
+        sessions = sorted((s for s in plan.sessions if s.week == week),
+                          key=lambda s: s.day)
+        for s, code in zip(sessions, codes):
+            s.status = D if code == "D" else M
+    logged = sorted((s for s in plan.sessions if s.week == logged_week),
+                    key=lambda s: s.day)[logged_index]
+    return plan, replan(plan, today=logged.day), logged
+
+
+def ics_description_on(plan, day):
+    events = [e for e in Calendar(plan_to_ics(plan)).events
+              if e.begin.to("Europe/London").date() == day]
+    assert len(events) == 1
+    return events[0].description
+
+
+# ------------------------------------------------------------ the tiers ----
+
+def test_done_session_is_on_track():
+    before, after, logged = log_next(make_plan(), D)
+
+    report = detect_off_track(before, after, logged)
+
+    assert report.tier == Tier.ON_TRACK
+    assert report.weeks_added == 0
+    assert report.missed_this_week == 0
+    assert report.finish_date_after == report.finish_date_before
+
+
+def test_single_miss_with_sessions_left_in_week_is_shifted():
+    before, after, logged = log_next(make_plan(), M)  # Mon 10/5
+
+    report = detect_off_track(before, after, logged)
+
+    assert report.tier == Tier.SHIFTED
+    assert report.weeks_added == 0
+    assert report.missed_this_week == 1
+    assert report.next_session.day == date(2026, 10, 7)
+
+
+def test_missing_last_session_of_week_is_shifted_not_on_track():
+    """Nothing is left in the week to move, but a miss is still a miss."""
+    *_, reports = log_sequence([D, D, M])  # miss Fri 10/9
+
+    report = reports[-1]
+    assert report.tier == Tier.SHIFTED
+    assert report.weeks_added == 0
+    assert report.missed_this_week == 1
+    assert report.next_session.day == date(2026, 10, 12)  # week 2 as planned
+
+
+def test_two_misses_in_a_week_is_at_risk():
+    *_, reports = log_sequence([M, M])
+
+    assert [r.tier for r in reports] == [Tier.SHIFTED, Tier.AT_RISK]
+    assert reports[-1].missed_this_week == 2
+    assert reports[-1].weeks_added == 0
+
+
+def test_misses_in_an_earlier_week_do_not_count_towards_this_week():
+    """Two misses in week 1, all of week 2 done, one miss in week 3: the
+    count is per plan week, so this is a single miss, not at_risk."""
+    *_, logged, reports = log_sequence([M, M, D, D, D, D, M])
+
+    assert logged.day == date(2026, 10, 19)  # Mon of week 3
+    report = reports[-1]
+    assert report.tier == Tier.SHIFTED
+    assert report.missed_this_week == 1
+    assert report.weeks_added == 0
+
+
+def test_misses_in_a_repeated_week_count_that_week_only():
+    plan = make_plan()
+    for _ in range(3):                      # miss all of week 1, one log at a time
+        plan, report = log(plan, 0, Status.MISSED)
+    assert report.tier == Tier.REPEAT_WEEK  # the 3rd miss inserts the repeat
+
+    plan, report = log(plan, 0, Status.MISSED)   # 1st miss in the repeat
+    assert (report.tier, report.missed_this_week) == (Tier.SHIFTED, 1)
+    plan, report = log(plan, 0, Status.MISSED)   # 2nd miss in the repeat
+    assert (report.tier, report.missed_this_week) == (Tier.AT_RISK, 2)
+
+
+def test_three_misses_repeats_the_week_and_pushes_the_finish_back():
+    *_, reports = log_sequence([M, M, M])
+
+    report = reports[-1]
+    assert report.tier == Tier.REPEAT_WEEK
+    assert report.weeks_added == 1
+    assert report.missed_this_week == 3   # also satisfies rule 4: order matters
+    assert report.finish_date_after > report.finish_date_before
+    assert report.finish_date_after - report.finish_date_before == (
+        date(2026, 12, 11) - date(2026, 12, 4))  # one calendar week later
+
+
+def test_two_misses_then_first_session_miss_repeats_two_weeks():
+    """The engine's "2 misses, then miss the next week's first session"
+    scenario, logged one session at a time."""
+    *_, logged, reports = log_sequence([M, M, D, M])
+
+    assert logged.day == date(2026, 10, 12)
+    report = reports[-1]
+    assert report.tier == Tier.REPEAT_TWO_WEEKS
+    assert report.weeks_added == 2
+    assert report.missed_this_week == 1   # would be "shifted" if rule 1 came last
+    assert report.finish_date_after > report.finish_date_before
+
+
+# ------------------------------------------------- tier rule ordering ----
+# Each test sits where two rules' conditions overlap, so it fails if the
+# rules are reordered. Rules 1 (>= 2) and 2 (== 1) cannot overlap, so no
+# test can tell their relative order apart.
+
+def test_order_repeat_two_weeks_beats_done():
+    """Rule 1 before rule 3: week 1 M M D, week 2 M D D, logged = week 2's
+    Friday (DONE). The replan still inserts weeks 1 and 2 again."""
+    before, after, logged = log_batch({1: "MMD", 2: "MDD"}, 2, 2)
+
+    report = detect_off_track(before, after, logged)
+
+    assert logged.status == Status.DONE
+    assert report.weeks_added == 2
+    assert report.tier == Tier.REPEAT_TWO_WEEKS
+
+
+def test_order_repeat_two_weeks_beats_at_risk():
+    """Rule 1 before rule 4: week 1 M M D, week 2 M M, logged = week 2's
+    Wednesday. Two misses this week and two weeks added."""
+    before, after, logged = log_batch({1: "MMD", 2: "MM"}, 2, 1)
+
+    report = detect_off_track(before, after, logged)
+
+    assert report.missed_this_week == 2
+    assert report.weeks_added == 2
+    assert report.tier == Tier.REPEAT_TWO_WEEKS
+
+
+def test_order_repeat_week_beats_done():
+    """Rule 2 before rule 3: week 1 M M D, week 2 D M D, logged = week 2's
+    Friday (DONE). The replan repeats week 2."""
+    before, after, logged = log_batch({1: "MMD", 2: "DMD"}, 2, 2)
+
+    report = detect_off_track(before, after, logged)
+
+    assert logged.status == Status.DONE
+    assert report.weeks_added == 1
+    assert report.tier == Tier.REPEAT_WEEK
+
+
+def test_order_done_beats_at_risk():
+    """Rule 3 before rule 4: two misses this week, but the session just
+    logged was done."""
+    *_, reports = log_sequence([M, M, D])
+
+    report = reports[-1]
+    assert report.missed_this_week == 2
+    assert report.weeks_added == 0
+    assert report.tier == Tier.ON_TRACK
+
+
+# ------------------------------------------------------- next_session ----
+
+def test_next_session_is_the_repeat_after_a_week_is_repeated():
+    *_, after, logged, reports = log_sequence([M, M, M])
+
+    nxt = reports[-1].next_session
+    assert isinstance(nxt, NextSession)
+    assert nxt.day == date(2026, 10, 12)
+    assert nxt.is_repeat is True
+    assert nxt.programme_week == 1
+    repeat = next(s for s in after.sessions if s.day == nxt.day)
+    assert nxt.run_time == repeat.run_time
+    assert nxt.workout == ics_description_on(after, nxt.day)
+    assert nxt.workout.startswith("Walk 5 min, Run 1 min, Walk 1.5 min")
+
+
+def test_next_session_after_two_week_repeat_is_the_repeat_of_week_one():
+    *_, after, _, reports = log_sequence([M, M, D, M])
+
+    nxt = reports[-1].next_session
+    assert nxt.day == date(2026, 10, 14)
+    assert nxt.is_repeat is True
+    assert nxt.programme_week == 1
+    assert nxt.workout == ics_description_on(after, nxt.day)
+
+
+def test_next_session_is_none_when_last_session_is_done():
+    plan = make_plan()
+    *_, logged, reports = log_sequence([D] * len(plan.sessions), plan)
+
+    assert logged.day == max(s.day for s in plan.sessions)
+    assert reports[-1].tier == Tier.ON_TRACK
+    assert reports[-1].next_session is None
+
+
+# ---------------------------------------------------------- the report ----
+
+def test_report_and_next_session_are_frozen():
+    import dataclasses
+    import pytest
+
+    before, after, logged = log_next(make_plan(), M)
+    report = detect_off_track(before, after, logged)
+
+    assert isinstance(report, OffTrackReport)
+    with pytest.raises(dataclasses.FrozenInstanceError):
+        report.tier = Tier.ON_TRACK
+    with pytest.raises(dataclasses.FrozenInstanceError):
+        report.next_session.day = date(2030, 1, 1)
+
+
+def test_tier_values_serialise_as_plain_strings():
+    assert json.dumps([t for t in Tier]) == json.dumps(
+        ["on_track", "shifted", "at_risk", "repeat_week", "repeat_two_weeks"])
+
+
+def test_unlogged_session_raises_value_error_without_mutating():
+    """The caller must set logged.status before calling; a PLANNED session
+    means it forgot, so refuse rather than guess a tier."""
+    import pytest
+
+    plan = make_plan()
+    logged = min(plan.sessions, key=lambda s: s.day)  # status left PLANNED
+    after = replan(plan, today=logged.day)
+    copies = copy.deepcopy((plan, after, logged))
+
+    with pytest.raises(ValueError,
+                       match=r"must set logged\.status to DONE or MISSED"):
+        detect_off_track(plan, after, logged)
+
+    assert (plan, after, logged) == copies
+
+
+# -------------------------------------------------------------- purity ----
+
+def test_detect_off_track_does_not_mutate_its_inputs():
+    # The two-week-repeat scenario, so every field's code path runs.
+    before, after, logged, _ = log_sequence([M, M, D, M])
+
+    before_copy, after_copy, logged_copy = (
+        copy.deepcopy(before), copy.deepcopy(after), copy.deepcopy(logged))
+
+    report = detect_off_track(before, after, logged)
+
+    assert report.tier == Tier.REPEAT_TWO_WEEKS  # a non-trivial path ran
+    assert before == before_copy
+    assert after == after_copy
+    assert logged == logged_copy

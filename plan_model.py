@@ -420,7 +420,7 @@ def replan(plan: Plan, today: date) -> Plan:
 
 # ------------------------------------------------------------- export -----
 
-def _format_segment(seg: Segment) -> str:
+def format_segment(seg: Segment) -> str:
     label = "Walk" if seg.effort == Effort.WALK else "Run"
     minutes = int(seg.minutes) if seg.minutes == int(seg.minutes) else seg.minutes
     return f"{label} {minutes} min"
@@ -460,7 +460,7 @@ def plan_to_ics(plan: Plan, timezone: str = "Europe/London") -> str:
         event.name = f"C25K \u2014 {session_label(s)}"
         event.begin = start
         event.duration = timedelta(minutes=duration_minutes)
-        event.description = ", ".join(_format_segment(seg) for seg in s.segments)
+        event.description = ", ".join(format_segment(seg) for seg in s.segments)
         cal.events.add(event)
 
     return cal.serialize()
