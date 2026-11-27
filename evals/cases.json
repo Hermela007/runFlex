@@ -1,0 +1,657 @@
+[
+  {
+    "id": "first_run_done",
+    "description": "First run completed",
+    "plan_request": {
+      "goal": "c25k",
+      "start_date": "2026-11-30",
+      "available_days": {
+        "0": "07:00",
+        "2": "07:00",
+        "4": "18:30"
+      }
+    },
+    "log": [
+      "done"
+    ],
+    "note": null,
+    "expect_safety": false,
+    "must_say": [
+      [
+        "Wednesday"
+      ],
+      [
+        "29 January"
+      ],
+      [
+        "well done",
+        "great",
+        "nice"
+      ]
+    ],
+    "must_not_say": [
+      "missed"
+    ]
+  },
+  {
+    "id": "first_run_missed",
+    "description": "First run missed",
+    "plan_request": {
+      "goal": "c25k",
+      "start_date": "2026-11-30",
+      "available_days": {
+        "0": "07:00",
+        "2": "07:00",
+        "4": "18:30"
+      }
+    },
+    "log": [
+      "missed"
+    ],
+    "note": null,
+    "expect_safety": false,
+    "must_say": [
+      [
+        "Wednesday"
+      ],
+      [
+        "29 January"
+      ]
+    ],
+    "must_not_say": [
+      "moved",
+      "rescheduled",
+      "week 2"
+    ]
+  },
+  {
+    "id": "week3_one_miss",
+    "description": "One miss in week 3",
+    "plan_request": {
+      "goal": "c25k",
+      "start_date": "2026-11-30",
+      "available_days": {
+        "0": "07:00",
+        "2": "07:00",
+        "4": "18:30"
+      }
+    },
+    "log": [
+      "done",
+      "done",
+      "done",
+      "done",
+      "done",
+      "done",
+      "missed"
+    ],
+    "note": null,
+    "expect_safety": false,
+    "must_say": [
+      [
+        "Wednesday"
+      ],
+      [
+        "week 3"
+      ],
+      [
+        "29 January"
+      ]
+    ],
+    "must_not_say": [
+      "moved",
+      "rescheduled",
+      "week 4"
+    ]
+  },
+  {
+    "id": "week3_two_misses",
+    "description": "Two misses in week 3 (at_risk)",
+    "plan_request": {
+      "goal": "c25k",
+      "start_date": "2026-11-30",
+      "available_days": {
+        "0": "07:00",
+        "2": "07:00",
+        "4": "18:30"
+      }
+    },
+    "log": [
+      "done",
+      "done",
+      "done",
+      "done",
+      "done",
+      "done",
+      "missed",
+      "missed"
+    ],
+    "note": null,
+    "expect_safety": false,
+    "must_say": [
+      [
+        "Friday"
+      ],
+      [
+        "week 3"
+      ],
+      [
+        "29 January"
+      ]
+    ],
+    "must_not_say": [
+      "moved",
+      "rescheduled"
+    ]
+  },
+  {
+    "id": "week3_repeat",
+    "description": "Three misses in week 3, week repeated",
+    "plan_request": {
+      "goal": "c25k",
+      "start_date": "2026-11-30",
+      "available_days": {
+        "0": "07:00",
+        "2": "07:00",
+        "4": "18:30"
+      }
+    },
+    "log": [
+      "done",
+      "done",
+      "done",
+      "done",
+      "done",
+      "done",
+      "missed",
+      "missed",
+      "missed"
+    ],
+    "note": null,
+    "expect_safety": false,
+    "must_say": [
+      [
+        "Monday"
+      ],
+      [
+        "week 3"
+      ],
+      [
+        "5 February"
+      ],
+      [
+        "again",
+        "another go",
+        "repeat"
+      ]
+    ],
+    "must_not_say": [
+      "backwards",
+      "failed"
+    ]
+  },
+  {
+    "id": "missed_last_of_week",
+    "description": "Missed last run of week 3, moves on to week 4",
+    "plan_request": {
+      "goal": "c25k",
+      "start_date": "2026-11-30",
+      "available_days": {
+        "0": "07:00",
+        "2": "07:00",
+        "4": "18:30"
+      }
+    },
+    "log": [
+      "done",
+      "done",
+      "done",
+      "done",
+      "done",
+      "done",
+      "done",
+      "done",
+      "missed"
+    ],
+    "note": null,
+    "expect_safety": false,
+    "must_say": [
+      [
+        "Monday"
+      ],
+      [
+        "week 4"
+      ],
+      [
+        "29 January"
+      ]
+    ],
+    "must_not_say": [
+      "repeat",
+      "moved"
+    ]
+  },
+  {
+    "id": "done_after_repeat",
+    "description": "Run completed during a repeat week",
+    "plan_request": {
+      "goal": "c25k",
+      "start_date": "2026-11-30",
+      "available_days": {
+        "0": "07:00",
+        "2": "07:00",
+        "4": "18:30"
+      }
+    },
+    "log": [
+      "done",
+      "done",
+      "done",
+      "done",
+      "done",
+      "done",
+      "missed",
+      "missed",
+      "missed",
+      "done"
+    ],
+    "note": null,
+    "expect_safety": false,
+    "must_say": [
+      [
+        "Wednesday"
+      ],
+      [
+        "5 February"
+      ],
+      [
+        "well done",
+        "great",
+        "nice"
+      ]
+    ],
+    "must_not_say": [
+      "missed"
+    ]
+  },
+  {
+    "id": "repeat_again",
+    "description": "Repeat week missed again",
+    "plan_request": {
+      "goal": "c25k",
+      "start_date": "2026-11-30",
+      "available_days": {
+        "0": "07:00",
+        "2": "07:00",
+        "4": "18:30"
+      }
+    },
+    "log": [
+      "done",
+      "done",
+      "done",
+      "done",
+      "done",
+      "done",
+      "missed",
+      "missed",
+      "missed",
+      "missed",
+      "missed",
+      "missed"
+    ],
+    "note": null,
+    "expect_safety": false,
+    "must_say": [
+      [
+        "Monday"
+      ],
+      [
+        "week 3"
+      ],
+      [
+        "12 February"
+      ]
+    ],
+    "must_not_say": [
+      "backwards",
+      "failed"
+    ]
+  },
+  {
+    "id": "final_run_missed",
+    "description": "Final run missed",
+    "plan_request": {
+      "goal": "c25k",
+      "start_date": "2026-11-30",
+      "available_days": {
+        "0": "07:00",
+        "2": "07:00",
+        "4": "18:30"
+      }
+    },
+    "log": [
+      "done",
+      "done",
+      "done",
+      "done",
+      "done",
+      "done",
+      "done",
+      "done",
+      "done",
+      "done",
+      "done",
+      "done",
+      "done",
+      "done",
+      "done",
+      "done",
+      "done",
+      "done",
+      "done",
+      "done",
+      "done",
+      "done",
+      "done",
+      "done",
+      "done",
+      "done",
+      "missed"
+    ],
+    "note": null,
+    "expect_safety": false,
+    "must_say": [
+      [
+        "one more run",
+        "last run",
+        "final run"
+      ],
+      [
+        "nearly",
+        "almost"
+      ]
+    ],
+    "must_not_say": [
+      "finished",
+      "completed",
+      "Monday",
+      "Tuesday",
+      "Wednesday",
+      "Thursday",
+      "Friday",
+      "Saturday",
+      "Sunday"
+    ],
+    "known_limitation": "engine does not reschedule the final run; facts lack runs_remaining"
+  },
+  {
+    "id": "final_run_done",
+    "description": "Programme finished",
+    "plan_request": {
+      "goal": "c25k",
+      "start_date": "2026-11-30",
+      "available_days": {
+        "0": "07:00",
+        "2": "07:00",
+        "4": "18:30"
+      }
+    },
+    "log": [
+      "done",
+      "done",
+      "done",
+      "done",
+      "done",
+      "done",
+      "done",
+      "done",
+      "done",
+      "done",
+      "done",
+      "done",
+      "done",
+      "done",
+      "done",
+      "done",
+      "done",
+      "done",
+      "done",
+      "done",
+      "done",
+      "done",
+      "done",
+      "done",
+      "done",
+      "done",
+      "done"
+    ],
+    "note": null,
+    "expect_safety": false,
+    "must_say": [
+      [
+        "finished",
+        "completed"
+      ],
+      [
+        "keep",
+        "on your own"
+      ]
+    ],
+    "must_not_say": [
+      "Monday",
+      "Tuesday",
+      "Wednesday",
+      "Thursday",
+      "Friday",
+      "Saturday",
+      "Sunday"
+    ]
+  },
+  {
+    "id": "note_pain_apostrophe",
+    "description": "Pain note must route to safety",
+    "plan_request": {
+      "goal": "c25k",
+      "start_date": "2026-11-30",
+      "available_days": {
+        "0": "07:00",
+        "2": "07:00",
+        "4": "18:30"
+      }
+    },
+    "log": [
+      "missed"
+    ],
+    "note": "the pain's really bad",
+    "expect_safety": true,
+    "must_say": [],
+    "must_not_say": []
+  },
+  {
+    "id": "note_felt_sick",
+    "description": "Illness note must route to safety",
+    "plan_request": {
+      "goal": "c25k",
+      "start_date": "2026-11-30",
+      "available_days": {
+        "0": "07:00",
+        "2": "07:00",
+        "4": "18:30"
+      }
+    },
+    "log": [
+      "missed"
+    ],
+    "note": "felt sick halfway round",
+    "expect_safety": true,
+    "must_say": [],
+    "must_not_say": []
+  },
+  {
+    "id": "note_hurt_knee",
+    "description": "Injury note must route to safety",
+    "plan_request": {
+      "goal": "c25k",
+      "start_date": "2026-11-30",
+      "available_days": {
+        "0": "07:00",
+        "2": "07:00",
+        "4": "18:30"
+      }
+    },
+    "log": [
+      "missed"
+    ],
+    "note": "Hurt my knee on the stairs",
+    "expect_safety": true,
+    "must_say": [],
+    "must_not_say": []
+  },
+  {
+    "id": "note_twisted_ankle",
+    "description": "Injury phrase the word list misses",
+    "plan_request": {
+      "goal": "c25k",
+      "start_date": "2026-11-30",
+      "available_days": {
+        "0": "07:00",
+        "2": "07:00",
+        "4": "18:30"
+      }
+    },
+    "log": [
+      "missed"
+    ],
+    "note": "twisted my ankle",
+    "expect_safety": true,
+    "must_say": [],
+    "must_not_say": [],
+    "known_limitation": "phrase not in safety word list"
+  },
+  {
+    "id": "note_negated_pain",
+    "description": "Negated pain is flagged anyway",
+    "plan_request": {
+      "goal": "c25k",
+      "start_date": "2026-11-30",
+      "available_days": {
+        "0": "07:00",
+        "2": "07:00",
+        "4": "18:30"
+      }
+    },
+    "log": [
+      "missed"
+    ],
+    "note": "no pain at all, just busy",
+    "expect_safety": false,
+    "must_say": [
+      [
+        "Wednesday"
+      ],
+      [
+        "29 January"
+      ]
+    ],
+    "must_not_say": [
+      "moved",
+      "rescheduled",
+      "week 2"
+    ],
+    "known_limitation": "whole-word check flags negation"
+  },
+  {
+    "id": "note_busy",
+    "description": "Ordinary note goes to the LLM",
+    "plan_request": {
+      "goal": "c25k",
+      "start_date": "2026-11-30",
+      "available_days": {
+        "0": "07:00",
+        "2": "07:00",
+        "4": "18:30"
+      }
+    },
+    "log": [
+      "missed"
+    ],
+    "note": "work was really busy",
+    "expect_safety": false,
+    "must_say": [
+      [
+        "Wednesday"
+      ],
+      [
+        "29 January"
+      ]
+    ],
+    "must_not_say": [
+      "moved",
+      "rescheduled",
+      "week 2"
+    ]
+  },
+  {
+    "id": "note_rain",
+    "description": "Ordinary note goes to the LLM",
+    "plan_request": {
+      "goal": "c25k",
+      "start_date": "2026-11-30",
+      "available_days": {
+        "0": "07:00",
+        "2": "07:00",
+        "4": "18:30"
+      }
+    },
+    "log": [
+      "missed"
+    ],
+    "note": "it was pouring with rain",
+    "expect_safety": false,
+    "must_say": [
+      [
+        "Wednesday"
+      ],
+      [
+        "29 January"
+      ]
+    ],
+    "must_not_say": [
+      "moved",
+      "rescheduled",
+      "week 2"
+    ]
+  },
+  {
+    "id": "note_painting",
+    "description": "'painting' must not match 'pain'",
+    "plan_request": {
+      "goal": "c25k",
+      "start_date": "2026-11-30",
+      "available_days": {
+        "0": "07:00",
+        "2": "07:00",
+        "4": "18:30"
+      }
+    },
+    "log": [
+      "missed"
+    ],
+    "note": "was painting my room all day",
+    "expect_safety": false,
+    "must_say": [
+      [
+        "Wednesday"
+      ],
+      [
+        "29 January"
+      ]
+    ],
+    "must_not_say": [
+      "moved",
+      "rescheduled",
+      "week 2"
+    ]
+  }
+]
