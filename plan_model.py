@@ -426,6 +426,15 @@ def _format_segment(seg: Segment) -> str:
     return f"{label} {minutes} min"
 
 
+def session_label(s: Session) -> str:
+    """How a session is named to the user, e.g. "Week 3" or "Week 3 (repeat)".
+
+    Uses the programme week (which NHS workout it is), not the plan week, so
+    the calendar and the CLI agree and never show a week the programme lacks.
+    """
+    return f"Week {s.programme_week}" + (" (repeat)" if s.is_repeat else "")
+
+
 def plan_to_ics(plan: Plan, timezone: str = "Europe/London") -> str:
     """Render the plan's upcoming sessions as .ics calendar text.
 
@@ -448,8 +457,7 @@ def plan_to_ics(plan: Plan, timezone: str = "Europe/London") -> str:
         duration_minutes = sum(seg.minutes for seg in s.segments)
 
         event = Event()
-        repeat_note = " (repeat)" if s.is_repeat else ""
-        event.name = f"C25K \u2014 Week {s.programme_week}{repeat_note}"
+        event.name = f"C25K \u2014 {session_label(s)}"
         event.begin = start
         event.duration = timedelta(minutes=duration_minutes)
         event.description = ", ".join(_format_segment(seg) for seg in s.segments)
