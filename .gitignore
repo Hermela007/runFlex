@@ -5,3 +5,11 @@ __pycache__/
 plan.json
 c25k_plan.ics
 sample_plan.ics
+
+# secrets: never commit API keys
+.env
+.env.*
+*.key
+
+# eval outputs (written by run_evals.py)
+evals/results_*.json
