@@ -1,7 +1,7 @@
 from datetime import date
 
 import cli
-from plan_model import Status
+from plan_model import Status, replan
 from test_plan_model import make_plan
 
 
@@ -42,3 +42,18 @@ def test_cli_logs_the_first_session(monkeypatch, tmp_path):
     assert first.day == date(2026, 10, 5)
     assert first.status == Status.DONE
     assert (tmp_path / "plan.json").exists()
+
+
+def test_session_list_shows_programme_week_and_marks_repeats(capsys):
+    """The CLI list must label sessions the same way the calendar does: by
+    programme week, with repeats marked, not by plan week."""
+    plan = make_plan()
+    for s in [s for s in plan.sessions if s.week == 1]:
+        s.status = Status.MISSED
+    updated = replan(plan, today=date(2026, 10, 12))
+
+    cli.list_upcoming(updated)
+    out = capsys.readouterr().out
+
+    assert "Week 1 (repeat)" in out
+    assert "Week 10" not in out  # plan week 10 is programme week 9

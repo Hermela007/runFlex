@@ -58,7 +58,8 @@ class Segment:
 class Session:
     day: date
     run_time: time                  # taken from the matching available_days entry
-    week: int                       # 1-based week of the plan
+    week: int                       # 1-based week of the plan (shifts when weeks repeat)
+    programme_week: int             # which NHS week's workout this is; never shifts
     type: SessionType
     segments: list[Segment]
     distance_km: float | None = None  # None for C25K (time-based)
@@ -220,6 +221,7 @@ def generate_plan(req: PlanRequest) -> Plan:
                 day=week_start + timedelta(days=weekday),
                 run_time=req.available_days[weekday],
                 week=week_number,
+                programme_week=week_number,
                 type=SessionType.WALK_RUN,
                 segments=WEEK_STRUCTURES[week_number][run_index_in_week],
             ))
@@ -446,7 +448,8 @@ def plan_to_ics(plan: Plan, timezone: str = "Europe/London") -> str:
         duration_minutes = sum(seg.minutes for seg in s.segments)
 
         event = Event()
-        event.name = f"C25K \u2014 Week {s.week}"
+        repeat_note = " (repeat)" if s.is_repeat else ""
+        event.name = f"C25K \u2014 Week {s.programme_week}{repeat_note}"
         event.begin = start
         event.duration = timedelta(minutes=duration_minutes)
         event.description = ", ".join(_format_segment(seg) for seg in s.segments)
@@ -483,6 +486,7 @@ def _session_to_dict(s: Session) -> dict:
         "day": s.day.isoformat(),
         "run_time": s.run_time.isoformat(),
         "week": s.week,
+        "programme_week": s.programme_week,
         "type": s.type.value,
         "segments": [_segment_to_dict(seg) for seg in s.segments],
         "distance_km": s.distance_km,
@@ -496,6 +500,7 @@ def _session_from_dict(d: dict) -> Session:
         day=date.fromisoformat(d["day"]),
         run_time=time.fromisoformat(d["run_time"]),
         week=d["week"],
+        programme_week=d["programme_week"],
         type=SessionType(d["type"]),
         segments=[_segment_from_dict(sd) for sd in d["segments"]],
         distance_km=d.get("distance_km"),

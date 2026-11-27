@@ -9,7 +9,7 @@ from datetime import date, time
 
 from plan_model import (
     PlanRequest, Goal, Status, validate_request, generate_plan, replan,
-    plan_to_ics, export_plan, save_plan, load_plan,
+    plan_to_ics, export_plan, save_plan, load_plan, session_label,
 )
 
 PLAN_FILE = "plan.json"
@@ -92,7 +92,7 @@ def list_upcoming(plan) -> None:
     print("\nUpcoming sessions:")
     for i, s in enumerate(upcoming, 1):
         print(f"  {i}. {s.day} ({WEEKDAY_NAMES[s.day.weekday()]}) "
-              f"{s.run_time.strftime('%H:%M')} — Week {s.week}")
+              f"{s.run_time.strftime('%H:%M')} — {session_label(s)}")
 
 
 def mark_session_flow(plan):

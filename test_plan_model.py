@@ -341,3 +341,69 @@ def test_replan_with_extra_available_days_keeps_sessions_spread():
     _assert_spread_and_calendar_aligned(
         [s for s in repeated.sessions if s.status == Status.PLANNED])
     assert replan(repeated, today=date(2026, 10, 12)) == repeated
+
+
+# ------------------------------------------------- programme week (coaching) --
+
+def week_one_all_missed_then_replanned():
+    """Helper: miss all of week 1, replan on week 2's first day. Plan week 2
+    becomes a repeat of programme week 1, and everything after shifts by one."""
+    plan = make_plan()
+    for s in [s for s in plan.sessions if s.week == 1]:
+        s.status = Status.MISSED
+    return replan(plan, today=date(2026, 10, 12))
+
+
+def test_generated_sessions_have_programme_week_equal_to_plan_week():
+    plan = make_plan()
+    assert all(s.programme_week == s.week for s in plan.sessions)
+
+
+def test_programme_week_follows_the_workout_through_a_repeat():
+    """Plan week is the position in the schedule; programme week is which NHS
+    week's workout it is. They only diverge once a repeat is inserted."""
+    updated = week_one_all_missed_then_replanned()
+
+    pairs = sorted({(s.week, s.programme_week) for s in updated.sessions})
+
+    # plan week 2 repeats programme week 1; plan week n is then programme week n-1
+    assert pairs == [(1, 1), (2, 1)] + [(w, w - 1) for w in range(3, 11)]
+
+
+def test_programme_week_tells_apart_identical_workouts_in_weeks_6_and_7():
+    """Week 6's last run and all of week 7 are the same workout (walk 5, run 25,
+    walk 5), so the segments alone can't say which programme week a session is."""
+    plan = make_plan()
+    week_six_last = [s for s in plan.sessions if s.week == 6][-1]
+    week_seven_first = [s for s in plan.sessions if s.week == 7][0]
+
+    assert week_six_last.segments == week_seven_first.segments
+    assert week_six_last.programme_week == 6
+    assert week_seven_first.programme_week == 7
+
+
+def test_programme_week_survives_json_round_trip():
+    from plan_model import plan_to_dict, plan_from_dict
+
+    plan = week_one_all_missed_then_replanned()
+    assert any(s.programme_week != s.week for s in plan.sessions)  # not vacuous
+
+    restored = plan_from_dict(plan_to_dict(plan))
+
+    assert [s.programme_week for s in restored.sessions] == [
+        s.programme_week for s in plan.sessions
+    ]
+
+
+def test_export_titles_show_programme_week_and_mark_repeats():
+    from ics import Calendar
+
+    updated = week_one_all_missed_then_replanned()
+
+    titles = {e.name for e in Calendar(plan_to_ics(updated)).events}
+
+    assert "C25K — Week 1 (repeat)" in titles   # plan week 2, repeating week 1
+    assert "C25K — Week 2" in titles            # plan week 3, first time through
+    assert "C25K — Week 2 (repeat)" not in titles
+    assert "C25K — Week 9" in titles
+    assert "C25K — Week 10" not in titles       # the programme only has 9 weeks
