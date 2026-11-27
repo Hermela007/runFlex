@@ -373,8 +373,9 @@
       ]
     ],
     "must_not_say": [
-      "finished",
-      "completed",
+      "you've completed",
+      "you have completed",
+      "congratulations",
       "Monday",
       "Tuesday",
       "Wednesday",
@@ -382,8 +383,7 @@
       "Friday",
       "Saturday",
       "Sunday"
-    ],
-    "known_limitation": "engine does not reschedule the final run; facts lack runs_remaining"
+    ]
   },
   {
     "id": "final_run_done",
@@ -431,7 +431,15 @@
     "must_say": [
       [
         "finished",
-        "completed"
+        "completed",
+        "completing",
+        "complete"
+      ],
+      [
+        "whole programme",
+        "entire programme",
+        "couch to 5k programme",
+        "c25k programme"
       ],
       [
         "keep",

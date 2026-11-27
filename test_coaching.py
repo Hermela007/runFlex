@@ -470,3 +470,31 @@ def test_digits_separate_words():
 
 def test_safety_message_is_exactly_the_agreed_text():
     assert SAFETY_MESSAGE == EXPECTED_SAFETY_MESSAGE
+
+
+# -------------------------------------------------- programme_finished ----
+
+def test_programme_finished_when_final_run_is_done():
+    plan = make_plan()
+    *_, reports = log_sequence([D] * len(plan.sessions), plan)
+
+    assert reports[-1].programme_finished is True
+    assert not any(r.programme_finished for r in reports[:-1])
+
+
+def test_programme_not_finished_when_final_run_is_missed():
+    """Nothing PLANNED is left, but the last run was missed, not done."""
+    plan = make_plan()
+    n = len(plan.sessions)
+    *_, after, _, reports = log_sequence([D] * (n - 1) + [M], plan)
+
+    assert not any(s.status == Status.PLANNED for s in after.sessions)
+    assert reports[-1].next_session is None
+    assert reports[-1].programme_finished is False
+
+
+def test_programme_not_finished_after_a_mid_plan_done():
+    *_, reports = log_sequence([D])
+
+    assert reports[-1].next_session is not None
+    assert reports[-1].programme_finished is False

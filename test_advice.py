@@ -150,6 +150,7 @@ def test_facts_are_plain_json_with_iso_dates():
         "finish_date_before": "2026-12-04",
         "finish_date_after": "2026-12-04",
         "missed_this_week": 1,
+        "programme_finished": False,
         "next_session": {
             "day": "2026-10-07",
             "weekday": "Wednesday",

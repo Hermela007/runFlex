@@ -99,6 +99,7 @@ def facts_for_prompt(report: OffTrackReport) -> dict:
         "finish_date_before": report.finish_date_before.isoformat(),
         "finish_date_after": report.finish_date_after.isoformat(),
         "missed_this_week": report.missed_this_week,
+        "programme_finished": report.programme_finished,
         "next_session": None if nxt is None else {
             "day": nxt.day.isoformat(),
             "weekday": _WEEKDAYS[nxt.day.weekday()],

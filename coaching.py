@@ -32,6 +32,8 @@ Definitions
 - missed_this_week: MISSED sessions in `after` in logged's plan week.
 - next_session: the earliest PLANNED session in `after` on or after
   logged.day, or None when no planned session is left.
+- programme_finished: True only when logged.status is DONE and `after`
+  has no PLANNED sessions left (the final run was just completed).
 """
 
 from __future__ import annotations
@@ -72,6 +74,7 @@ class OffTrackReport:
     finish_date_after: date
     missed_this_week: int
     next_session: Optional[NextSession]
+    programme_finished: bool
 
 
 def _workout_text(s: Session) -> str:
@@ -128,6 +131,10 @@ def detect_off_track(before: Plan, after: Plan, logged: Session) -> OffTrackRepo
         finish_date_after=max(s.day for s in after.sessions),
         missed_this_week=missed_this_week,
         next_session=_next_session(after, logged.day),
+        programme_finished=(
+            logged.status == Status.DONE
+            and not any(s.status == Status.PLANNED for s in after.sessions)
+        ),
     )
 
 
