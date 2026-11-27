@@ -1,4 +1,4 @@
-"""Tests for coaching.detect_off_track.
+"""Tests for coaching.detect_off_track and coaching.safety_check.
 
 Every scenario is built through the real engine: generate_plan, set a
 status, replan(before, today=logged.day), the same way cli.py logs a
@@ -15,9 +15,12 @@ import copy
 import json
 from datetime import date
 
+import pytest
 from ics import Calendar
 
-from coaching import NextSession, OffTrackReport, Tier, detect_off_track
+from coaching import (SAFETY_MESSAGE, SAFETY_WORDS, NextSession,
+                      OffTrackReport, SafetyResult, Tier, detect_off_track,
+                      safety_check)
 from plan_model import Status, plan_to_ics, replan
 from test_plan_model import make_plan
 
@@ -311,3 +314,159 @@ def test_detect_off_track_does_not_mutate_its_inputs():
     assert before == before_copy
     assert after == after_copy
     assert logged == logged_copy
+
+
+# -------------------------------------------------------- safety_check ----
+# Every note below is a literal string, not built from SAFETY_WORDS, so a
+# change to the word list has to be matched by a deliberate test change.
+
+# The full list, written out by hand (not imported or derived), so adding or
+# removing a word in coaching.py fails test_safety_words_are_exactly_the_list.
+EXPECTED_SAFETY_WORDS = (
+    "pain", "pains", "painful",
+    "hurt", "hurts", "hurting",
+    "ache", "aches", "aching", "ached",
+    "injury", "injured", "injuries",
+    "sprain", "sprains", "sprained",
+    "strain", "strains", "strained",
+    "swollen", "swelling",
+    "limp", "limping",
+    "ill", "illness", "sick", "sickness", "unwell",
+    "fever", "flu", "covid",
+    "dizzy", "dizziness",
+    "faint", "fainted", "fainting",
+    "nauseous", "nauseated", "nausea",
+    "vomit", "vomits", "vomited", "vomiting",
+    "palpitations", "collapsed",
+)
+
+# The runner-facing message, written out by hand (not imported or derived),
+# so any change to the wording in coaching.py needs a deliberate test edit.
+EXPECTED_SAFETY_MESSAGE = (
+    "Thanks for letting me know. If you're in pain or feeling unwell, please "
+    "stop running and rest. If it's severe, gets worse or doesn't settle, "
+    "speak to a GP or call NHS 111, or 999 in an emergency. I'm not giving "
+    "training advice this time. Your plan is saved, so come back when "
+    "you're ready."
+)
+
+def test_listed_words_trigger_including_an_inflection():
+    for note in ["my knee is painful",
+                 "my calf hurts",
+                 "I feel sick",
+                 "felt dizzy near the end",
+                 "think I sprained my ankle"]:
+        result = safety_check(note)
+        assert result.flagged is True, note
+        assert result.message == SAFETY_MESSAGE, note
+    assert safety_check("my knee is painful").matched_words == ("painful",)
+
+
+def test_painfully_does_not_trigger():
+    result = safety_check("painfully slow")
+    assert result.flagged is False
+    assert result.matched_words == ()
+
+
+def test_substring_traps_do_not_trigger():
+    for note in ["the hill was hard", "felt a chill"]:   # contain "ill"
+        result = safety_check(note)
+        assert result.flagged is False, note
+        assert result.matched_words == (), note
+
+
+def test_case_punctuation_and_hyphen_still_trigger():
+    for note in ["PAIN", "Pain.", "knee-pain"]:
+        result = safety_check(note)
+        assert result.flagged is True, note
+        assert result.matched_words == ("pain",), note
+
+
+def test_contraction_ill_does_not_match_ill():
+    """Apostrophes split words: "I'll" is "i" + "ll", neither is "ill".
+    Curly and straight apostrophes behave the same."""
+    for note in ["I'll go tomorrow", "I\u2019ll go tomorrow"]:
+        result = safety_check(note)
+        assert result.flagged is False, note
+        assert result.matched_words == (), note
+
+
+def test_sore_is_deliberately_not_a_safety_word():
+    """'sore' (like 'tight' and 'stiff') was left out on purpose: ordinary
+    muscle soreness after a run should not block coaching."""
+    result = safety_check("my legs are sore")
+    assert result.flagged is False
+    assert result.message is None
+
+
+def test_empty_notes_are_not_flagged():
+    for note in [None, "", "   "]:
+        assert safety_check(note) == SafetyResult(
+            flagged=False, matched_words=(), message=None), repr(note)
+
+
+def test_matched_words_are_sorted_and_deduplicated():
+    result = safety_check("Sick and dizzy, still sick. Felt SICK and dizzy")
+    assert result.flagged is True
+    assert result.matched_words == ("dizzy", "sick")
+
+
+def test_flagged_message_points_to_nhs_111_and_999():
+    flagged = safety_check("bad knee pain")
+    assert flagged.message == SAFETY_MESSAGE
+    assert "NHS 111" in flagged.message
+    assert "999" in flagged.message
+    assert safety_check("felt fine").message is None
+
+
+def test_ordinary_note_is_not_flagged():
+    assert safety_check("felt great, easy run") == SafetyResult(
+        flagged=False, matched_words=(), message=None)
+
+
+def test_safety_result_is_frozen():
+    import dataclasses
+    import pytest
+
+    result = safety_check("pain")
+    with pytest.raises(dataclasses.FrozenInstanceError):
+        result.flagged = False
+
+
+def test_expected_safety_words_has_45_distinct_words():
+    """Guards the test's own list against a typo or duplicate."""
+    assert len(EXPECTED_SAFETY_WORDS) == 45
+    assert len(set(EXPECTED_SAFETY_WORDS)) == 45
+
+
+def test_safety_words_are_exactly_the_list():
+    assert frozenset(EXPECTED_SAFETY_WORDS) == SAFETY_WORDS
+
+
+@pytest.mark.parametrize("word", EXPECTED_SAFETY_WORDS)
+def test_each_listed_word_is_flagged_on_its_own(word):
+    result = safety_check(f"today: {word}")
+    assert result.flagged is True
+    assert result.matched_words == (word,)
+
+
+def test_apostrophe_separates_words():
+    for note in ["the pain's really bad", "the pain\u2019s really bad"]:
+        result = safety_check(note)
+        assert result.flagged is True, note
+        assert result.matched_words == ("pain",), note
+
+
+def test_matched_words_sorted_with_five_words_and_a_repeat():
+    result = safety_check("vomit, then dizzy, sick, fever and a limp. Still dizzy")
+    assert result.matched_words == ("dizzy", "fever", "limp", "sick", "vomit")
+
+
+def test_digits_separate_words():
+    result = safety_check("covid19")
+    assert result.flagged is True
+    assert result.matched_words == ("covid",)
+
+
+def test_safety_message_is_exactly_the_agreed_text():
+    assert SAFETY_MESSAGE == EXPECTED_SAFETY_MESSAGE

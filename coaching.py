@@ -1,4 +1,6 @@
-"""Off-track detection for the coaching layer.
+"""Off-track detection and the note safety check for the coaching layer.
+
+(safety_check is documented in its own section at the bottom of the file.)
 
 detect_off_track(before, after, logged) compares a plan before and after
 one replan() and sorts the result into a Tier, plus the facts a coach needs
@@ -34,6 +36,7 @@ Definitions
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from datetime import date, time
 from enum import Enum
@@ -126,3 +129,70 @@ def detect_off_track(before: Plan, after: Plan, logged: Session) -> OffTrackRepo
         missed_this_week=missed_this_week,
         next_session=_next_session(after, logged.day),
     )
+
+
+# ------------------------------------------------------------- safety ----
+# A runner may type a free-text note after logging a session. safety_check
+# runs on that note BEFORE it could reach an LLM: if the note mentions pain
+# or illness the runner gets SAFETY_MESSAGE instead of coaching and the note
+# goes no further. The note is only read, never stored.
+#
+# Matching is deliberately WHOLE-WORD against this explicit set, not
+# substring or stem matching: substrings give false alarms ("ill" inside
+# "hill", "chill"; "pain" inside "painfully"), and every inflection we want
+# is listed by hand so the set is exactly what it says, nothing derived.
+# "sore", "tight" and "stiff" are left out on purpose: they describe normal
+# post-run muscle feelings.
+
+SAFETY_WORDS = frozenset({
+    "pain", "pains", "painful",
+    "hurt", "hurts", "hurting",
+    "ache", "aches", "aching", "ached",
+    "injury", "injured", "injuries",
+    "sprain", "sprains", "sprained",
+    "strain", "strains", "strained",
+    "swollen", "swelling",
+    "limp", "limping",
+    "ill", "illness", "sick", "sickness", "unwell",
+    "fever", "flu", "covid",
+    "dizzy", "dizziness",
+    "faint", "fainted", "fainting",
+    "nauseous", "nauseated", "nausea",
+    "vomit", "vomits", "vomited", "vomiting",
+    "palpitations", "collapsed",
+})
+
+SAFETY_MESSAGE = (
+    "Thanks for letting me know. If you're in pain or feeling unwell, please "
+    "stop running and rest. If it's severe, gets worse or doesn't settle, "
+    "speak to a GP or call NHS 111, or 999 in an emergency. I'm not giving "
+    "training advice this time. Your plan is saved, so come back when "
+    "you're ready."
+)
+
+# A word is a run of letters only. Everything else separates words:
+# spaces, punctuation, hyphens, digits and apostrophes (straight or curly),
+# so "pain's" gives "pain" + "s" and "I'll" gives "i" + "ll".
+_WORD = re.compile(r"[^\W\d_]+")
+
+
+@dataclass(frozen=True)
+class SafetyResult:
+    flagged: bool
+    matched_words: tuple[str, ...]   # sorted, no duplicates
+    message: Optional[str]           # SAFETY_MESSAGE when flagged, else None
+
+
+def _words(note: str) -> list[str]:
+    return _WORD.findall(note.lower())
+
+
+def safety_check(note: Optional[str]) -> SafetyResult:
+    """Decide whether a runner's note mentions pain or illness.
+    None, empty and whitespace-only notes are not flagged. Pure: the note
+    is read and nothing is kept."""
+    matched = tuple(sorted(set(_words(note or "")) & SAFETY_WORDS))
+    if not matched:
+        return SafetyResult(flagged=False, matched_words=(), message=None)
+    return SafetyResult(flagged=True, matched_words=matched,
+                        message=SAFETY_MESSAGE)
