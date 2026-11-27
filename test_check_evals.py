@@ -133,6 +133,31 @@ def test_any_week_fails_when_there_is_no_next_session():
 
 # ---------------------------------------------------------- no_iso_dates ----
 
+def test_internal_terms_pass_on_a_clean_reply():
+    clean = "You're on track. Next run Wednesday; risk-free pacing is fine."
+    assert failures(case(), result(clean)) == {}
+
+
+@pytest.mark.parametrize("text, found", [
+    ("You've shifted nicely", "'shifted'"),
+    ("your programme_week is 3", "'programme_week'"),
+    ("You are AT  RISK this week", "'AT  RISK'"),
+    ("Tier: repeat_two_weeks.", "'repeat_two_weeks'"),
+    ("You're on_track for Friday.", "'on_track'"),
+])
+def test_internal_terms_fail(text, found):
+    assert failures(case(), result(text)) == {"no_internal_terms": found}
+
+
+def test_internal_terms_are_whole_words_only():
+    assert failures(case(), result("A shiftedness and a run_timer.")) == {}
+
+
+def test_internal_terms_not_checked_for_flagged_result():
+    flagged = result(text=SAFETY_MESSAGE, safety_flagged=True, used_llm=False)
+    assert "no_internal_terms" not in ran(case(expect_safety=True), flagged)
+
+
 def test_iso_date_fails_and_spelled_out_date_passes():
     assert failures(case(), result("Done by 2027-01-29.")) == {
         "no_iso_dates": "'2027-01-29'"}

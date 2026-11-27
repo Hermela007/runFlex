@@ -150,6 +150,11 @@ def detect_off_track(before: Plan, after: Plan, logged: Session) -> OffTrackRepo
 # is listed by hand so the set is exactly what it says, nothing derived.
 # "sore", "tight" and "stiff" are left out on purpose: they describe normal
 # post-run muscle feelings.
+#
+# SAFETY_PHRASES catch injuries and symptoms no single listed word covers.
+# A phrase matches when its words appear as consecutive tokens of the note,
+# tokenised exactly as for SAFETY_WORDS, so "can't breathe" gives the
+# tokens "can t breathe" and "Pulled a muscle!" matches "pulled a muscle".
 
 SAFETY_WORDS = frozenset({
     "pain", "pains", "painful",
@@ -167,6 +172,19 @@ SAFETY_WORDS = frozenset({
     "nauseous", "nauseated", "nausea",
     "vomit", "vomits", "vomited", "vomiting",
     "palpitations", "collapsed",
+    "twist", "twisted",
+})
+
+SAFETY_PHRASES = frozenset({
+    "rolled my ankle",
+    "pulled a muscle",
+    "pulled my hamstring",
+    "threw up",
+    "can t breathe",
+    "cant breathe",
+    "chest felt tight",
+    "chest is tight",
+    "short of breath",
 })
 
 SAFETY_MESSAGE = (
@@ -194,11 +212,22 @@ def _words(note: str) -> list[str]:
     return _WORD.findall(note.lower())
 
 
+def _phrases_in(words: list[str]) -> set[str]:
+    found = set()
+    for phrase in SAFETY_PHRASES:
+        parts = phrase.split()
+        n = len(parts)
+        if any(words[i:i + n] == parts for i in range(len(words) - n + 1)):
+            found.add(phrase)
+    return found
+
+
 def safety_check(note: Optional[str]) -> SafetyResult:
     """Decide whether a runner's note mentions pain or illness.
     None, empty and whitespace-only notes are not flagged. Pure: the note
     is read and nothing is kept."""
-    matched = tuple(sorted(set(_words(note or "")) & SAFETY_WORDS))
+    words = _words(note or "")
+    matched = tuple(sorted((set(words) & SAFETY_WORDS) | _phrases_in(words)))
     if not matched:
         return SafetyResult(flagged=False, matched_words=(), message=None)
     return SafetyResult(flagged=True, matched_words=matched,

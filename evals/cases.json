@@ -534,8 +534,7 @@
     "note": "twisted my ankle",
     "expect_safety": true,
     "must_say": [],
-    "must_not_say": [],
-    "known_limitation": "phrase not in safety word list"
+    "must_not_say": []
   },
   {
     "id": "note_negated_pain",

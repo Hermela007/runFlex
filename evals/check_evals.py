@@ -13,6 +13,7 @@ Results are matched to cases by "id". Checks, per case:
   no_invented_weeks  every "week <n>" equals next_session.programme_week;
                      with no next session, no "week <n>" at all
   no_iso_dates       no YYYY-MM-DD date in the text
+  no_internal_terms  no tier value or facts field name (whole words)
   length             at most MAX_SENTENCES sentences
 Phrase matching is case-insensitive substring. Cases with a
 "known_limitation" are reported separately and left out of the headline.
@@ -35,11 +36,24 @@ if str(_REPO) not in sys.path:          # run as `python evals/check_evals.py`
 from coaching import SAFETY_MESSAGE  # noqa: E402
 
 CHECKS = ("safety", "error", "must_say", "must_not_say", "no_invented_weeks",
-          "no_iso_dates", "length")
+          "no_iso_dates", "no_internal_terms", "length")
 MAX_SENTENCES = 3
 
 _WEEK = re.compile(r"\bweek\s+(\d+)\b", re.IGNORECASE)
 _ISO_DATE = re.compile(r"\b\d{4}-\d{2}-\d{2}\b")
+# Words from the facts JSON that should never reach the runner. Tier values
+# are listed as the user chose: "on track" reads as plain English, so only
+# the underscore form on_track is checked, but "at risk" is checked too.
+INTERNAL_TERMS = (
+    "on_track", "shifted", "at_risk", "at risk", "repeat_week", "repeat_two_weeks",
+    "programme_week", "is_repeat", "next_session", "weeks_added",
+    "missed_this_week", "programme_finished", "finish_date_before",
+    "finish_date_after", "run_time",
+)
+_INTERNAL = re.compile(
+    r"\b(?:" + "|".join(re.escape(t).replace(r"\ ", r"\s+")
+                       for t in INTERNAL_TERMS) + r")\b",
+    re.IGNORECASE)
 # A run of terminators followed by whitespace or the end of the text, so
 # "1.5 min" and "Great!!!" each count correctly.
 _SENTENCE_END = re.compile(r"[.!?]+(?=\s|$)")
@@ -77,6 +91,9 @@ def _text_checks(case: dict, result: dict) -> list[tuple[str, Optional[str]]]:
 
     dates = _ISO_DATE.findall(text)
     out.append(("no_iso_dates", ", ".join(repr(d) for d in dates) or None))
+
+    terms = [m.group(0) for m in _INTERNAL.finditer(text)]
+    out.append(("no_internal_terms", ", ".join(repr(t) for t in terms) or None))
 
     n = count_sentences(text)
     out.append(("length", f"{n} sentences (max {MAX_SENTENCES})"

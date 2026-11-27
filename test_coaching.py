@@ -12,13 +12,15 @@ Plan used throughout (make_plan): Mon/Wed/Fri from Mon 5 Oct 2026.
 """
 
 import copy
+import re
 import json
 from datetime import date
 
 import pytest
 from ics import Calendar
 
-from coaching import (SAFETY_MESSAGE, SAFETY_WORDS, NextSession,
+from coaching import (SAFETY_MESSAGE, SAFETY_PHRASES, SAFETY_WORDS,
+                      NextSession,
                       OffTrackReport, SafetyResult, Tier, detect_off_track,
                       safety_check)
 from plan_model import Status, plan_to_ics, replan
@@ -338,6 +340,20 @@ EXPECTED_SAFETY_WORDS = (
     "nauseous", "nauseated", "nausea",
     "vomit", "vomits", "vomited", "vomiting",
     "palpitations", "collapsed",
+    "twist", "twisted",
+)
+
+# The phrase list, written out by hand for the same reason.
+EXPECTED_SAFETY_PHRASES = (
+    "rolled my ankle",
+    "pulled a muscle",
+    "pulled my hamstring",
+    "threw up",
+    "can t breathe",
+    "cant breathe",
+    "chest felt tight",
+    "chest is tight",
+    "short of breath",
 )
 
 # The runner-facing message, written out by hand (not imported or derived),
@@ -433,10 +449,10 @@ def test_safety_result_is_frozen():
         result.flagged = False
 
 
-def test_expected_safety_words_has_45_distinct_words():
+def test_expected_safety_words_has_47_distinct_words():
     """Guards the test's own list against a typo or duplicate."""
-    assert len(EXPECTED_SAFETY_WORDS) == 45
-    assert len(set(EXPECTED_SAFETY_WORDS)) == 45
+    assert len(EXPECTED_SAFETY_WORDS) == 47
+    assert len(set(EXPECTED_SAFETY_WORDS)) == 47
 
 
 def test_safety_words_are_exactly_the_list():
@@ -498,3 +514,62 @@ def test_programme_not_finished_after_a_mid_plan_done():
 
     assert reports[-1].next_session is not None
     assert reports[-1].programme_finished is False
+
+
+# ---------------------------------------------------- safety phrases ----
+
+def test_expected_safety_phrases_has_9_distinct_phrases():
+    assert len(EXPECTED_SAFETY_PHRASES) == 9
+    assert len(set(EXPECTED_SAFETY_PHRASES)) == 9
+
+
+def test_safety_phrases_are_exactly_the_list():
+    assert frozenset(EXPECTED_SAFETY_PHRASES) == SAFETY_PHRASES
+
+
+@pytest.mark.parametrize("phrase", EXPECTED_SAFETY_PHRASES)
+def test_each_listed_phrase_is_written_as_note_tokens(phrase):
+    """A phrase that isn't lower-case letter runs joined by single spaces
+    could never match the note's tokens."""
+    assert " ".join(re.findall(r"[^\W\d_]+", phrase.lower())) == phrase
+
+
+@pytest.mark.parametrize("phrase", EXPECTED_SAFETY_PHRASES)
+def test_each_listed_phrase_is_flagged_on_its_own(phrase):
+    result = safety_check(f"today: {phrase}")
+    assert result.flagged is True
+    assert result.matched_words == (phrase,)
+    assert result.message == SAFETY_MESSAGE
+
+
+@pytest.mark.parametrize("note, matched", [
+    ("I can't breathe properly", ("can t breathe",)),
+    ("I can\u2019t breathe properly", ("can t breathe",)),
+    ("Rolled my ankle!", ("rolled my ankle",)),
+    ("PULLED A MUSCLE in my calf", ("pulled a muscle",)),
+    ("threw-up after the hill", ("threw up",)),
+    ("twisted my ankle", ("twisted",)),
+    ("threw up and felt dizzy", ("dizzy", "threw up")),
+])
+def test_phrases_in_real_notes(note, matched):
+    result = safety_check(note)
+    assert result.flagged is True
+    assert result.matched_words == matched
+
+
+def test_the_route_twisted_is_an_accepted_false_positive():
+    result = safety_check("the route twisted")
+    assert result.flagged is True
+    assert result.matched_words == ("twisted",)
+
+
+@pytest.mark.parametrize("note", [
+    "I rolled out of bed",
+    "my ankle rolled my way",        # words present but not in order
+    "short of breathe-work time",    # 'breathe' is not 'breath'
+    "threw it up the hill",          # not consecutive
+])
+def test_phrase_words_out_of_sequence_do_not_trigger(note):
+    result = safety_check(note)
+    assert result.flagged is False, note
+    assert result.matched_words == ()
