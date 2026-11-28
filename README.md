@@ -1,14 +1,15 @@
 # runFlex
 
 A personalised Couch-to-5K training plan generator — built because I wanted
-a Runna/NHS-style running app, but one that actually plans around *my*
-real weekly schedule rather than handing me a fixed template, and without
-a subscription.
+a running app that plans around *my* real weekly schedule, and I wanted to
+build that scheduling logic myself.
 
 The interesting part is the scheduling engine, not the UI. It's deliberately
 built so the logic (plan generation, rescheduling after a missed run) is a
 small set of pure, fully-tested Python functions with no framework,
-database, or UI dependency.
+database, or UI dependency. On top of it sits a small coaching layer that
+turns each logged session into a short message, with an LLM writing only
+the wording.
 
 ## What it does
 
@@ -25,19 +26,23 @@ database, or UI dependency.
 - A simple interactive CLI to create a plan, mark sessions done/missed,
   and re-export the calendar, with your plan persisted to disk between
   runs.
+- A coaching layer (see below) that classifies each logged session,
+  screens the runner's note for pain or illness, and writes a short
+  message from facts computed in Python. It is tested and evaluated, but
+  not yet wired into the CLI.
 
 ## Why
 
-Most beginner running apps (NHS Couch to 5K, Runna, etc.) assume a fixed
-weekly rhythm and don't really adapt when real life gets in the way of a
-training week. I wanted to build the scheduling logic myself, working
-around my own availability rather than a generic template.
+I wanted to build the scheduling logic myself: a plan that works around my
+own availability rather than a generic template, and that reacts in a
+predictable, testable way when real life gets in the way of a training
+week.
 
 ## The missed-session logic
 
-This is the part of the project I'd point to first. Based loosely on how
-Runna's "Plan Realignment" feature behaves, missed sessions are handled
-in three tiers rather than one blanket rule:
+This is the part of the project I'd point to first. runFlex's replanning
+rules are my own, openly inspired by Runna's Plan Realignment. Missed
+sessions are handled in three tiers rather than one blanket rule:
 
 | Situation | What happens |
 |---|---|
@@ -71,14 +76,133 @@ A few design choices worth calling out:
 ## Project structure
 
 ```
-plan_model.py       # the engine: data model, generate_plan, replan, .ics export, JSON persistence
+.gitignore           # ignores the venv, local plan/calendar files, API keys and eval results
+C25K_Engine_PRD.pdf  # product requirements document for the engine
+README.md            # this file
+requirements.txt     # dependencies: pytest, ics and anthropic, plus what they pull in
+plan_model.py        # the engine: data model, generate_plan, replan, .ics export, JSON persistence
 cli.py               # interactive terminal front end built on top of plan_model.py
+coaching.py          # off-track detection and the note safety check
+advice.py            # facts for the LLM, prompt loading, the injectable client and get_advice
+run_evals.py         # plays the eval cases through the engine and the LLM, writes a results file
+evals/               # evaluation set and scorer
+  cases.json         # the 18 hand-labelled eval cases
+  check_evals.py     # scores a results file against the cases, without calling the API
+prompts/             # system prompts, one file per version
+  v1.txt
+  v2.txt
+  v3.txt
+  v4.txt
 test_plan_model.py   # pytest suite covering generation, every replan tier, export, and persistence
 test_cli.py          # pytest suite covering the CLI's session-logging rules
+test_coaching.py     # pytest suite for off-track tiers and the safety check
+test_advice.py       # pytest suite for the advice layer and run_evals plumbing, with a fake client
+test_check_evals.py  # pytest suite for every eval check, with hand-written fake results
 ```
 
 `plan_model.py` has no dependency on `cli.py` or the terminal at all — it
 could sit behind a web API or a different front end without changes.
+
+## Coaching layer
+
+Three parts, run in this order after a session is logged:
+
+1. **Off-track detection** (`coaching.py`, plain Python). Compares the plan
+   before and after `replan()` and classifies the logged session into a
+   tier: on track, shifted, at risk, repeat week or repeat two weeks.
+2. **Safety check** (`coaching.py`, plain Python). The runner's optional
+   note is matched against a whole-word list plus a short phrase list
+   (e.g. "rolled my ankle", "can't breathe"). A flagged note gets a fixed
+   message pointing to NHS 111 / 999, and the note never reaches the LLM.
+3. **Advice** (`advice.py`). The LLM only writes the wording. The facts
+   (tier, next session, finish dates, `programme_finished`, …) are
+   computed in Python and sent as JSON. It uses Claude Haiku 5.5 through
+   an injectable client; the unit tests use a fake client and never call
+   the API or need a key.
+
+## Evaluation
+
+18 hand-labelled cases (`evals/cases.json`) are played through the real
+engine, and each reply is checked automatically for:
+
+- safety routing (a flagged note gets the fixed safety message, a clean
+  one doesn't)
+- must-say / must-not-say phrases
+- no invented week numbers
+- no ISO dates
+- no internal terms (tier names or facts field names)
+- length (max 3 sentences)
+
+Tone is reviewed by hand.
+
+### Results
+
+Each run is all cases once against Claude Haiku 5.5.
+
+| Prompt | Runs | Scores |
+|---|---|---|
+| v1 | 1 | 12/16 |
+| v2 | 1 | 14/16 |
+| v3 | 2 | 16/16, then 12/17 (the second after the safety fix moved one more case into the score) |
+| v4 | 3 | 15, 16 and 11 out of 17 (mean 14/17) |
+
+Scores out of 16 predate the safety fix, when the twisted-ankle case was
+still excluded as a known limitation. All scores use the final set of
+checks.
+
+### What changed
+
+- **v2** added the `programme_finished` fact and banned talk of moving
+  sessions.
+- **v3** banned internal terms, praise for missed runs and greetings.
+- **v4** banned reasoning in the reply, after one v3 run leaked its
+  reasoning to the runner (caught by the internal-terms check).
+- Between the v3 runs, a twisted-ankle note that had received cheerful
+  training advice led to adding injury phrases to the safety check.
+
+### Findings
+
+- In the v4 run I inspected, every failure was a length overrun except
+  one phrase-check false positive; no wrong weeks or dates, no jargon, no
+  leaked reasoning and no safety misses. Earlier runs' replies were
+  overwritten, so only their scores are recorded.
+- Most remaining failures are replies one sentence over the 3-sentence
+  limit, so the variance between runs is mostly length. I kept the limit
+  strict rather than loosen it after seeing results.
+- The same prompt scored 16/16 and 12/17 on two runs, so single runs
+  aren't reliable.
+
+Two labels were corrected after reviewing replies, and all versions were
+rescored with the same labels.
+
+### How to run
+
+The unit tests are free and need no key:
+
+```bash
+python -m pytest -q
+```
+
+A real eval run calls the API and needs `ANTHROPIC_API_KEY` in the
+environment. Scoring the results file afterwards is free:
+
+```bash
+python run_evals.py --prompt v4
+python evals/check_evals.py v4
+```
+
+## Known limitations
+
+- Missing the final run doesn't reschedule it (the advice handles this by
+  telling the runner one run is left).
+- The safety check matches exact words and phrases only: close variations
+  like "rolled an ankle" or "pulled my calf" slip through, and negations
+  like "no pain at all" are flagged.
+- The model doesn't reliably keep to the 3-sentence limit.
+- Phrase-based checks can't see negation ("no weeks are being repeated"
+  fails a "repeat" check).
+- 17 scored cases and one model; small runs, so treat scores as
+  indicative.
 
 ## Getting started
 
@@ -87,13 +211,13 @@ git clone https://github.com/Hermela007/runFlex.git
 cd runFlex
 python3 -m venv venv
 source venv/bin/activate        # on Windows: venv\Scripts\activate
-pip install pytest ics
+pip install -r requirements.txt
 ```
 
 Run the tests:
 
 ```bash
-pytest -v
+python -m pytest -q
 ```
 
 Run the CLI:
@@ -133,6 +257,9 @@ in the description.
   tests, not just manually checked.
 - **[`ics`](https://pypi.org/project/ics/)** — RFC 5545 calendar file
   generation, rather than hand-rolling the `.ics` format.
+- **[`anthropic`](https://pypi.org/project/anthropic/)** — the Claude API
+  client for the advice layer, imported only when a real client is
+  created, so the tests run without it.
 - **Standard library only otherwise** — `dataclasses`, `enum`,
   `datetime`/`zoneinfo`, and `json` for persistence. No framework, no
   database.

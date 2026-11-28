@@ -1,10 +1,14 @@
-"""Data model sketch for the adaptive running plan generator.
+"""The runFlex scheduling engine: data model, plan generation, replanning,
+.ics export and JSON persistence.
 
-Inputs, outputs and per-goal config only. The logic is deliberately left as
-stubs so it can be built test-first.
+generate_plan() places a Couch to 5K plan on the runner's available
+weekdays, and replan() reacts to logged sessions (shift, at risk, repeat
+a week). Both are pure: no I/O and no clock reads.
 
-The numbers below are rule-of-thumb placeholders to tune, not coaching or
-medical advice.
+Only the C25K goal is implemented. The distance goals (10K to marathon)
+and their GoalConfig numbers are placeholders for the roadmap: they are
+rule-of-thumb values to tune, not coaching or medical advice, and
+generate_plan() does not build distance plans yet.
 """
 
 from __future__ import annotations
