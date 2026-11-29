@@ -258,3 +258,19 @@ def test_script_exits_zero_and_imports_no_api_code(tmp_path):
                          text=True, check=True).stdout
     assert "exit 0" in out
     assert out.strip().endswith("False False")
+
+
+def test_retry_and_fallback_counts_printed_under_headline(tmp_path, capsys):
+    cases = [case(id="a"), case(id="b"), case(id="c")]
+    results = [result(id="a", attempts=1, used_fallback=False, failed_checks=[]),
+               result(id="b", attempts=2, used_fallback=False,
+                      failed_checks=["length"]),
+               result(id="c", attempts=2, used_fallback=True,
+                      failed_checks=["weeks"])]
+    _write(tmp_path, cases, results)
+
+    ce.main(["v1"], evals_dir=tmp_path)
+    out = capsys.readouterr().out.rstrip().splitlines()
+
+    assert out[-2] == "v1: 3/3 passed (0 known limitations)"
+    assert out[-1] == "retry used in 2/3 cases; fallback used in 1/3 cases"

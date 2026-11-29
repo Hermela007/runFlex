@@ -69,7 +69,10 @@ def run(prompt_version: str, client: AdviceClient, cases_path: Path,
             row["error"] = str(e)
         else:
             row.update(text=result.text, used_llm=result.used_llm,
-                       safety_flagged=result.safety_flagged)
+                       safety_flagged=result.safety_flagged,
+                       attempts=result.attempts,
+                       used_fallback=result.used_fallback,
+                       failed_checks=list(result.failed_checks))
         results.append(row)
     out = {"prompt_version": prompt_version, **config,
            "cases_file": str(cases_path), "results": results}

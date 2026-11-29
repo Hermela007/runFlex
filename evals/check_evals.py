@@ -17,6 +17,8 @@ Results are matched to cases by "id". Checks, per case:
   length             at most MAX_SENTENCES sentences
 Phrase matching is case-insensitive substring. Cases with a
 "known_limitation" are reported separately and left out of the headline.
+When the results file records retries (runs made with runtime validation),
+a line under the headline counts the cases that used a retry or fallback.
 Always exits 0: it is a report, not a test.
 """
 
@@ -34,38 +36,20 @@ if str(_REPO) not in sys.path:          # run as `python evals/check_evals.py`
     sys.path.insert(0, str(_REPO))
 
 from coaching import SAFETY_MESSAGE  # noqa: E402
+# Shared with the runtime validator (validation.py), so the two can't drift.
+from validation import (  # noqa: E402
+    INTERNAL_RE as _INTERNAL,
+    INTERNAL_TERMS,
+    ISO_DATE_RE as _ISO_DATE,
+    MAX_SENTENCES,
+    WEEK_RE as _WEEK,
+    count_sentences,
+)
 
 CHECKS = ("safety", "error", "must_say", "must_not_say", "no_invented_weeks",
           "no_iso_dates", "no_internal_terms", "length")
-MAX_SENTENCES = 3
 
-_WEEK = re.compile(r"\bweek\s+(\d+)\b", re.IGNORECASE)
-_ISO_DATE = re.compile(r"\b\d{4}-\d{2}-\d{2}\b")
-# Words from the facts JSON that should never reach the runner. Tier values
-# are listed as the user chose: "on track" reads as plain English, so only
-# the underscore form on_track is checked, but "at risk" is checked too.
-INTERNAL_TERMS = (
-    "on_track", "shifted", "at_risk", "at risk", "repeat_week", "repeat_two_weeks",
-    "programme_week", "is_repeat", "next_session", "weeks_added",
-    "missed_this_week", "programme_finished", "finish_date_before",
-    "finish_date_after", "run_time",
-)
-_INTERNAL = re.compile(
-    r"\b(?:" + "|".join(re.escape(t).replace(r"\ ", r"\s+")
-                       for t in INTERNAL_TERMS) + r")\b",
-    re.IGNORECASE)
-# A run of terminators followed by whitespace or the end of the text, so
-# "1.5 min" and "Great!!!" each count correctly.
-_SENTENCE_END = re.compile(r"[.!?]+(?=\s|$)")
 _VERSION = re.compile(r"[A-Za-z0-9_-]+")
-
-def count_sentences(text: str) -> int:
-    """Runs of . ! ? followed by whitespace or end, plus one more if
-    non-whitespace text follows the last of them ("Hi. Bye" is 2). A reply
-    with no terminator counts as 1."""
-    ends = list(_SENTENCE_END.finditer(text))
-    tail = text[ends[-1].end():] if ends else text
-    return max(len(ends) + bool(tail.strip()), 1)
 
 
 def _text_checks(case: dict, result: dict) -> list[tuple[str, Optional[str]]]:
@@ -138,9 +122,16 @@ def score(cases: list[dict], results: list[dict]) -> dict:
                      "failures": failures,
                      "known_limitation": case.get("known_limitation")})
     case_ids = {c["id"] for c in cases}
+    matched = [by_id[c["id"]] for c in cases if c["id"] in by_id]
+    recorded = any("attempts" in r for r in matched)
     return {"rows": rows, "per_check": per_check,
             "unmatched_results": [r["id"] for r in results
-                                  if r["id"] not in case_ids]}
+                                  if r["id"] not in case_ids],
+            "retries": (sum(r.get("attempts", 0) >= 2 for r in matched)
+                        if recorded else None),
+            "fallbacks": (sum(bool(r.get("used_fallback")) for r in matched)
+                          if recorded else None),
+            "cases_with_results": len(matched)}
 
 
 def _line(row: dict) -> str:
@@ -167,6 +158,10 @@ def format_report(version: str, scored: dict) -> str:
     passed = sum(r["passed"] for r in main)
     lines += ["", f"{version}: {passed}/{len(main)} passed "
                   f"({len(known)} known limitations)"]
+    if scored.get("retries") is not None:      # older results don't record it
+        n = scored["cases_with_results"]
+        lines += [f"retry used in {scored['retries']}/{n} cases; "
+                  f"fallback used in {scored['fallbacks']}/{n} cases"]
     return "\n".join(lines)
 
 

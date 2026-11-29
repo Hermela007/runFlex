@@ -6,6 +6,13 @@ never called. Otherwise the client gets the system prompt from
 prompts/<version>.txt and the report's facts as sorted JSON. The note is
 never sent to the client and never stored.
 
+Every reply is checked with validation.validate_reply. A failing reply
+gets ONE retry with a line naming the failed checks; an AdviceError from
+the client (recorded as "advice_error") gets the same one retry, but with
+the plain facts message. If the second attempt also fails or errors, the
+runner gets fallback_message(facts), a plain template built from the
+facts. Text that failed validation is never returned.
+
 The LLM sits behind the AdviceClient protocol so tests use a fake and no
 test needs the `anthropic` SDK, a key or the network. AnthropicClient
 imports the SDK only when it is constructed.
@@ -21,6 +28,7 @@ from pathlib import Path
 from typing import Optional, Protocol
 
 from coaching import SAFETY_MESSAGE, OffTrackReport, safety_check
+from validation import day_month, validate_reply
 
 MODEL_ID = "claude-haiku-5-5"
 EFFORT = "low"
@@ -86,8 +94,15 @@ class AnthropicClient:
 @dataclass(frozen=True)
 class AdviceResult:
     text: str
-    used_llm: bool
+    used_llm: bool                  # True only when `text` is the model's reply
     safety_flagged: bool
+    attempts: int = 0               # client calls made: 0, 1 or 2
+    used_fallback: bool = False
+    failed_checks: tuple[str, ...] = ()   # from the last attempt that failed
+
+
+# Recorded in failed_checks when the client raises AdviceError.
+ADVICE_ERROR = "advice_error"
 
 
 def facts_for_prompt(report: OffTrackReport) -> dict:
@@ -128,15 +143,60 @@ def load_prompt(version: str) -> str:
     return text
 
 
+def fallback_message(facts: dict) -> str:
+    """Plain template text from the facts only; it passes validate_reply
+    for any facts the engine produces."""
+    nxt = facts.get("next_session")
+    if facts.get("programme_finished"):
+        return "You've completed the final run of the programme. Well done!"
+    if nxt is None:
+        return ("That run is logged as missed, and there are no more runs "
+                "scheduled in your plan. You can still do your final run "
+                "whenever you're ready.")
+    return (f"Your next run is on {nxt['weekday']} at {nxt['run_time'][:5]}, "
+            f"in week {nxt['programme_week']} of the programme. Your plan "
+            f"finishes on {day_month(facts['finish_date_after'])}.")
+
+
+def _retry_line(failed: list[str]) -> str:
+    return (f"Your previous reply failed these checks: {', '.join(failed)}. "
+            f"Write a new reply that passes them.")
+
+
 def get_advice(report: OffTrackReport, note: Optional[str],
                client: AdviceClient, prompt_version: str = "v1") -> AdviceResult:
     """Safety check first; only an unflagged note leads to a client call,
-    and the note itself is never sent."""
+    and the note itself is never sent. At most two calls; see the module
+    docstring for the retry and fallback rules."""
     if safety_check(note).flagged:
         return AdviceResult(text=SAFETY_MESSAGE, used_llm=False,
                             safety_flagged=True)
-    reply = client.complete(
-        system=load_prompt(prompt_version),
-        user=json.dumps(facts_for_prompt(report), sort_keys=True),
-    )
-    return AdviceResult(text=reply.strip(), used_llm=True, safety_flagged=False)
+    facts = facts_for_prompt(report)
+    system = load_prompt(prompt_version)
+    user = json.dumps(facts, sort_keys=True)
+
+    failed: list[str] = []
+    for attempt in (1, 2):
+        # Only a validation failure gets the "previous reply failed" line;
+        # after an AdviceError there was no reply to correct.
+        if attempt == 1 or failed == [ADVICE_ERROR]:
+            message = user
+        else:
+            message = f"{user}\n{_retry_line(failed)}"
+        try:
+            reply = client.complete(system=system, user=message).strip()
+        except AdviceError:            # treated like a failed validation
+            failed = [ADVICE_ERROR]
+            continue
+        problems = validate_reply(reply, facts)
+        if not problems:
+            return AdviceResult(text=reply, used_llm=True, safety_flagged=False,
+                                attempts=attempt, failed_checks=tuple(failed))
+        failed = problems
+
+    text = fallback_message(facts)
+    if validate_reply(text, facts):                 # a bug, never a reply
+        raise ValueError(f"fallback text failed validation: {text!r}")
+    return AdviceResult(text=text, used_llm=False, safety_flagged=False,
+                        attempts=attempt, used_fallback=True,
+                        failed_checks=tuple(failed))

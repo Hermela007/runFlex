@@ -17,9 +17,11 @@ import pytest
 
 import advice
 import run_evals
-from advice import (AdviceError, AdviceResult, AnthropicClient,
+from advice import (ADVICE_ERROR, AdviceError, AdviceResult, AnthropicClient,
                     MissingAPIKeyError, PlaceholderPromptError,
-                    facts_for_prompt, get_advice, load_prompt)
+                    facts_for_prompt, fallback_message, get_advice,
+                    load_prompt)
+from validation import validate_reply
 from coaching import SAFETY_MESSAGE, Tier
 from plan_model import Status
 from test_coaching import ics_description_on, log_sequence
@@ -42,16 +44,27 @@ def test_prompts_dir(tmp_path, monkeypatch):
     return prompts
 
 
-class FakeClient:
-    """Stands in for AnthropicClient and records every call."""
+# Valid for the Mon/Wed/Fri plan's week-1 Monday reports (miss or done):
+# next run Wednesday, finish 4 December, no week number, 2 sentences.
+GOOD_REPLY = "See you on Wednesday at 07:00. You're on course to finish on 4 December."
 
-    def __init__(self, reply="  Keep it easy on Wednesday.\n"):
+
+class FakeClient:
+    """Stands in for AnthropicClient and records every call. `replies` is
+    played in order (a string is returned, an exception instance is
+    raised); after it runs out, `reply` is returned every time."""
+
+    def __init__(self, reply="  " + GOOD_REPLY + "\n", replies=()):
         self.reply = reply
+        self.replies = list(replies)
         self.calls = []
 
     def complete(self, system, user):
         self.calls.append({"system": system, "user": user})
-        return self.reply
+        item = self.replies.pop(0) if self.replies else self.reply
+        if isinstance(item, Exception):
+            raise item
+        return item
 
 
 def report_for(statuses):
@@ -94,7 +107,7 @@ def test_clean_note_makes_exactly_one_call_without_the_note():
     for sent in (call["system"], call["user"]):
         assert note not in sent
         assert "heron" not in sent
-    assert result == AdviceResult(text="Keep it easy on Wednesday.",
+    assert result == AdviceResult(text=GOOD_REPLY, attempts=1,
                                   used_llm=True, safety_flagged=False)
 
 
@@ -393,7 +406,165 @@ def test_run_evals_plumbing_writes_results(tmp_path):
     assert first["facts"]["tier"] == "shifted"
     assert second["id"] == "fixture-done-monday"
     assert second["used_llm"] is True
-    assert second["text"] == "Keep it easy on Wednesday."
+    assert second["text"] == GOOD_REPLY
     assert second["facts"]["tier"] == "on_track"
     assert len(client.calls) == 1                   # only the unflagged case
     assert "my knee hurts" not in results_path.read_text()
+
+
+# ------------------------------------------- validation, retry, fallback ----
+# report_for([M]): next run Wednesday 7 Oct, week 1, finish 4 December.
+
+NOTE = "felt great, saw a heron by the canal"
+NO_DAY_NO_DATE = "Rest up and see you soon."          # fails weekday, finish_date
+WRONG_WEEK = "Week 4 starts Wednesday; finish on 4 December."   # fails weeks
+
+
+def test_good_first_reply_is_used_after_one_call():
+    client = FakeClient(replies=[GOOD_REPLY])
+
+    result = get_advice(report_for([M]), NOTE, client)
+
+    assert len(client.calls) == 1
+    assert result == AdviceResult(text=GOOD_REPLY, used_llm=True,
+                                  safety_flagged=False, attempts=1,
+                                  used_fallback=False, failed_checks=())
+
+
+def test_bad_then_good_retries_once_naming_the_failed_checks():
+    client = FakeClient(replies=[NO_DAY_NO_DATE, GOOD_REPLY])
+    report = report_for([M])
+
+    result = get_advice(report, NOTE, client)
+
+    assert len(client.calls) == 2
+    first, second = (c["user"] for c in client.calls)
+    assert first == json.dumps(facts_for_prompt(report), sort_keys=True)
+    assert second.startswith(first + "\n")
+    retry_line = second[len(first) + 1:]
+    assert "weekday" in retry_line and "finish_date" in retry_line
+    assert "\n" not in retry_line                      # one short line
+    assert client.calls[1]["system"] == client.calls[0]["system"]
+    for sent in (second, client.calls[1]["system"]):
+        assert NOTE not in sent and "heron" not in sent
+    assert result == AdviceResult(text=GOOD_REPLY, used_llm=True,
+                                  safety_flagged=False, attempts=2,
+                                  used_fallback=False,
+                                  failed_checks=("weekday", "finish_date"))
+
+
+def test_bad_twice_gives_the_fallback_after_exactly_two_calls():
+    report = report_for([M])
+    client = FakeClient(replies=[NO_DAY_NO_DATE, WRONG_WEEK, GOOD_REPLY])
+
+    result = get_advice(report, NOTE, client)
+
+    assert len(client.calls) == 2
+    assert "weekday" in client.calls[1]["user"]
+    assert result == AdviceResult(
+        text=fallback_message(facts_for_prompt(report)), used_llm=False,
+        safety_flagged=False, attempts=2, used_fallback=True,
+        failed_checks=("weeks",))
+
+
+def test_advice_error_then_good_uses_the_retry():
+    """An AdviceError counts as a failed attempt: the one retry runs, and
+    its good reply is returned."""
+    client = FakeClient(replies=[AdviceError("refused"), GOOD_REPLY])
+
+    result = get_advice(report_for([M]), NOTE, client)
+
+    assert len(client.calls) == 2
+    assert client.calls[1] == client.calls[0]      # plain facts, no retry line
+    assert "previous reply failed" not in client.calls[1]["user"]
+    assert result == AdviceResult(text=GOOD_REPLY, used_llm=True,
+                                  safety_flagged=False, attempts=2,
+                                  used_fallback=False,
+                                  failed_checks=(ADVICE_ERROR,))
+
+
+def test_advice_error_twice_gives_the_fallback():
+    report = report_for([M])
+    client = FakeClient(replies=[AdviceError("refused"),
+                                 AdviceError("refused"), GOOD_REPLY])
+
+    result = get_advice(report, NOTE, client)
+
+    assert len(client.calls) == 2
+    assert result == AdviceResult(
+        text=fallback_message(facts_for_prompt(report)), used_llm=False,
+        safety_flagged=False, attempts=2, used_fallback=True,
+        failed_checks=(ADVICE_ERROR,))
+
+
+def test_advice_error_then_bad_reply_gives_the_fallback():
+    client = FakeClient(replies=[AdviceError("refused"), WRONG_WEEK,
+                                 GOOD_REPLY])
+
+    result = get_advice(report_for([M]), NOTE, client)
+
+    assert len(client.calls) == 2
+    assert client.calls[1] == client.calls[0]      # plain facts after an error
+    assert (result.used_fallback, result.attempts, result.failed_checks) == (
+        True, 2, ("weeks",))                 # the last failure's checks
+
+
+def test_bad_reply_then_advice_error_gives_the_fallback():
+    client = FakeClient(replies=[NO_DAY_NO_DATE, AdviceError("truncated")])
+
+    result = get_advice(report_for([M]), NOTE, client)
+
+    assert len(client.calls) == 2
+    assert "previous reply failed these checks: weekday, finish_date" in (
+        client.calls[1]["user"])                   # a validation failure
+    assert (result.used_fallback, result.attempts, result.failed_checks) == (
+        True, 2, (ADVICE_ERROR,))
+
+
+def test_flagged_note_makes_no_calls_and_zero_attempts():
+    client = FakeClient(replies=[GOOD_REPLY])
+
+    result = get_advice(report_for([M]), "my knee hurts", client)
+
+    assert client.calls == []
+    assert result == AdviceResult(text=SAFETY_MESSAGE, used_llm=False,
+                                  safety_flagged=True, attempts=0,
+                                  used_fallback=False, failed_checks=())
+
+
+@pytest.mark.parametrize("replies", [
+    [GOOD_REPLY],
+    [NO_DAY_NO_DATE, GOOD_REPLY],
+    [NO_DAY_NO_DATE, WRONG_WEEK],
+    [AdviceError("x"), GOOD_REPLY],
+    [WRONG_WEEK, AdviceError("x")],
+    ["Next session is on Wednesday; finish 4 December.", WRONG_WEEK],
+])
+def test_returned_text_always_passes_validation(replies):
+    report = report_for([M])
+    result = get_advice(report, NOTE, FakeClient(replies=replies))
+    assert validate_reply(result.text, facts_for_prompt(report)) == []
+
+
+def test_run_evals_records_attempts_fallback_and_failed_checks(tmp_path):
+    cases_path = tmp_path / "cases.json"
+    request = {"goal": "c25k", "start_date": "2026-10-05",
+               "available_days": {"0": "07:00:00", "2": "07:00:00",
+                                  "4": "07:00:00"}}
+    cases_path.write_text(json.dumps([
+        {"id": "retried", "plan_request": request, "log": ["missed"],
+         "note": None},
+        {"id": "fell-back", "plan_request": request, "log": ["missed"],
+         "note": None}]))
+    results_path = tmp_path / "results_v1.json"
+    client = FakeClient(replies=[NO_DAY_NO_DATE, GOOD_REPLY,
+                                 WRONG_WEEK, WRONG_WEEK])
+
+    run_evals.run("v1", client, cases_path, results_path, {})
+
+    retried, fell_back = json.loads(results_path.read_text())["results"]
+    assert (retried["attempts"], retried["used_fallback"],
+            retried["failed_checks"]) == (2, False, ["weekday", "finish_date"])
+    assert (fell_back["attempts"], fell_back["used_fallback"],
+            fell_back["failed_checks"]) == (2, True, ["weeks"])
+    assert fell_back["used_llm"] is False
