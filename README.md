@@ -83,7 +83,8 @@ requirements.txt     # dependencies: pytest, ics and anthropic, plus what they p
 plan_model.py        # the engine: data model, generate_plan, replan, .ics export, JSON persistence
 cli.py               # interactive terminal front end built on top of plan_model.py
 coaching.py          # off-track detection and the note safety check
-advice.py            # facts for the LLM, prompt loading, the injectable client and get_advice
+advice.py            # facts for the LLM, prompt loading, the injectable client, get_advice and the fallback
+validation.py        # runtime checks on every LLM reply, shared with the eval checker
 run_evals.py         # plays the eval cases through the engine and the LLM, writes a results file
 evals/               # evaluation set and scorer
   cases.json         # the 18 hand-labelled eval cases
@@ -93,11 +94,14 @@ prompts/             # system prompts, one file per version
   v2.txt
   v3.txt
   v4.txt
+docs/                # source for generated documents
+  make_prd.py        # regenerates C25K_Engine_PRD.pdf with ReportLab
 test_plan_model.py   # pytest suite covering generation, every replan tier, export, and persistence
 test_cli.py          # pytest suite covering the CLI's session-logging rules
 test_coaching.py     # pytest suite for off-track tiers and the safety check
 test_advice.py       # pytest suite for the advice layer and run_evals plumbing, with a fake client
 test_check_evals.py  # pytest suite for every eval check, with hand-written fake results
+test_validation.py   # pytest suite for the runtime validator and the fallback message
 ```
 
 `plan_model.py` has no dependency on `cli.py` or the terminal at all — it
@@ -105,7 +109,7 @@ could sit behind a web API or a different front end without changes.
 
 ## Coaching layer
 
-Three parts, run in this order after a session is logged:
+Four parts, run in this order after a session is logged:
 
 1. **Off-track detection** (`coaching.py`, plain Python). Compares the plan
    before and after `replan()` and classifies the logged session into a
@@ -119,6 +123,16 @@ Three parts, run in this order after a session is logged:
    computed in Python and sent as JSON. It uses Claude Haiku 5.5 through
    an injectable client; the unit tests use a fake client and never call
    the API or need a key.
+4. **Runtime validation** (`validation.py`). Every LLM reply is checked in
+   code against the facts before it's returned: correct weekday, week
+   numbers matching the engine, the finish date, no ISO dates, no
+   internal terms or leaked reasoning, max 3 sentences. A failing reply
+   gets one retry that names the failed checks; a refused, cut-off or
+   empty reply from the API gets one plain retry; if the second attempt
+   also fails, the runner gets a plain template message built from the
+   facts. Text that fails validation is never shown. The eval checker
+   and the validator share the same code for the checks they have in
+   common.
 
 ## Evaluation
 
@@ -145,6 +159,12 @@ Each run is all cases once against Claude Haiku 5.5.
 | v2 | 1 | 14/16 |
 | v3 | 2 | 16/16, then 12/17 (the second after the safety fix moved one more case into the score) |
 | v4 | 3 | 15, 16 and 11 out of 17 (mean 14/17) |
+| v4 + runtime validation | 3 | 16, 16 and 17 out of 17 (mean 16.3) |
+
+Across those 54 results (39 model replies; the other 15 were safety
+messages), 8 needed a retry and 3 fell back to the template. Fallbacks
+are always correct but plain (no encouragement), which is the trade-off
+of never showing an invalid reply.
 
 Scores out of 16 predate the safety fix, when the twisted-ankle case was
 still excluded as a known limitation. All scores use the final set of
@@ -171,6 +191,10 @@ checks.
   strict rather than loosen it after seeing results.
 - The same prompt scored 16/16 and 12/17 on two runs, so single runs
   aren't reliable.
+- Runtime validation removed the length failures that made up most of
+  the run-to-run variance (range 11–16 without it, 16–17 with it). The
+  remaining failure in the validated runs is a label that accepts
+  "well done", "great" or "nice" but not "Brilliant work".
 
 Two labels were corrected after reviewing replies, and all versions were
 rescored with the same labels.
@@ -198,11 +222,39 @@ python evals/check_evals.py v4
 - The safety check matches exact words and phrases only: close variations
   like "rolled an ankle" or "pulled my calf" slip through, and negations
   like "no pain at all" are flagged.
-- The model doesn't reliably keep to the 3-sentence limit.
+- The model often exceeds the 3-sentence limit on its first try; the
+  validator catches this, at the cost of extra calls and occasional
+  plain fallback messages.
 - Phrase-based checks can't see negation ("no weeks are being repeated"
   fails a "repeat" check).
 - 17 scored cases and one model; small runs, so treat scores as
   indicative.
+
+## How I built it with AI
+
+- I built runFlex with Claude Code as a coding assistant. I made the
+  design decisions (the replanning rules, the coaching tiers, what the
+  LLM may and may not decide, the safety approach), decided every prompt
+  rule and labelled every eval case.
+- How I checked the AI's code: the full test suite after every change;
+  seeded-bug checks (temporarily breaking the code to prove the tests
+  catch it) for each feature; comparing files and outputs against what
+  was reported; reading every diff before committing.
+- Mistakes these checks caught include a safety-word rule that missed
+  "the pain's really bad" because of the apostrophe, and an eval label
+  loose enough to pass a wrong reply.
+
+## Security and privacy
+
+- The API key is read only from the `ANTHROPIC_API_KEY` environment
+  variable; key files and `.env` are gitignored.
+- Prompt injection: the only free text a user writes is their note, and
+  the note is never sent to the model — it is only screened by the safety
+  check and discarded. The model sees only facts computed in Python.
+  Prompt version names are restricted so they can't read files outside
+  `prompts/`.
+- Notes are not stored: results files record facts and replies, never
+  the note.
 
 ## Getting started
 
