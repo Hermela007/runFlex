@@ -28,8 +28,9 @@ the wording.
   runs.
 - A coaching layer (see below) that classifies each logged session,
   screens the runner's note for pain or illness, and writes a short
-  message from facts computed in Python. It is tested and evaluated, but
-  not yet wired into the CLI.
+  message from facts computed in Python. Logging a session in the CLI
+  now prints a coaching message; without an API key it still runs the
+  safety check and prints a plain message built from the facts.
 
 ## Why
 
@@ -81,7 +82,7 @@ C25K_Engine_PRD.pdf  # product requirements document for the engine
 README.md            # this file
 requirements.txt     # dependencies: pytest, ics and anthropic, plus what they pull in
 plan_model.py        # the engine: data model, generate_plan, replan, .ics export, JSON persistence
-cli.py               # interactive terminal front end built on top of plan_model.py
+cli.py               # interactive terminal front end: plans, logging, and coaching messages via plan_model.py, coaching.py and advice.py
 coaching.py          # off-track detection and the note safety check
 advice.py            # facts for the LLM, prompt loading, the injectable client, get_advice and the fallback
 validation.py        # runtime checks on every LLM reply, shared with the eval checker
@@ -229,6 +230,12 @@ python evals/check_evals.py v4
   fails a "repeat" check).
 - 17 scored cases and one model; small runs, so treat scores as
   indicative.
+- The coaching message can't respond to how a run felt, because the
+  runner's note is never sent to the model (this is what keeps out
+  prompt injection and personal data). A possible fix: sort the note in
+  Python into a few fixed labels, such as felt_hard or felt_easy, and
+  pass only the label as a fact, so the model could say "week 1 is meant
+  to feel tough" without ever seeing the note.
 
 ## How I built it with AI
 

@@ -3,10 +3,21 @@
 Generates a plan, lets you mark sessions as done/missed (replanning
 automatically), and exports the current plan to an .ics file. All the
 real logic lives in plan_model.py — this file is just the terminal menu.
+
+After a session is logged, the coaching layer prints a short message.
+With ANTHROPIC_API_KEY set, it comes from get_advice (prompt v4);
+without a key, or if the API call fails, it is the safety message for a
+flagged note or the plain fallback built from the facts. The runner's
+optional note is only passed to the safety check / get_advice: it is
+never saved or printed.
 """
 
+import os
 from datetime import date, time
 
+from advice import (AnthropicClient, facts_for_prompt, fallback_message,
+                    get_advice)
+from coaching import SAFETY_MESSAGE, detect_off_track, safety_check
 from plan_model import (
     PlanRequest, Goal, Status, validate_request, generate_plan, replan,
     plan_to_ics, export_plan, save_plan, load_plan, session_label,
@@ -14,6 +25,7 @@ from plan_model import (
 
 PLAN_FILE = "plan.json"
 ICS_FILE = "c25k_plan.ics"
+PROMPT_VERSION = "v4"
 
 WEEKDAY_NAMES = ["Monday", "Tuesday", "Wednesday", "Thursday",
                  "Friday", "Saturday", "Sunday"]
@@ -126,13 +138,37 @@ def mark_session_flow(plan):
         print("  Please enter 'd' or 'm'.")
         return plan
     session.status = Status.DONE if outcome == "d" else Status.MISSED
+    # Local only: passed to the safety check / get_advice, never saved or
+    # printed.
+    note = input("Any note about this run? (press Enter to skip): ")
 
-    today = session.day
-    plan = replan(plan, today=today)
+    before = plan
+    plan = replan(before, today=session.day)
     save_plan(plan, PLAN_FILE)
     export_plan(plan, ICS_FILE)
     print(f"\nUpdated. Plan re-exported to {ICS_FILE}.")
+    report = detect_off_track(before, plan, session)
+    print(f"\n{coaching_message(report, note)}")
     return plan
+
+
+def _offline_message(report, note) -> str:
+    """No LLM: the safety message for a flagged note, else the fallback."""
+    if safety_check(note).flagged:
+        return SAFETY_MESSAGE
+    return fallback_message(facts_for_prompt(report))
+
+
+def coaching_message(report, note) -> str:
+    """The message to show after logging. Never raises: any failure in the
+    API path falls back to the offline message, which still runs the
+    safety check (the client can fail before get_advice has run it)."""
+    if not os.environ.get("ANTHROPIC_API_KEY"):
+        return _offline_message(report, note)
+    try:
+        return get_advice(report, note, AnthropicClient(), PROMPT_VERSION).text
+    except Exception:
+        return _offline_message(report, note)
 
 
 def main() -> None:
